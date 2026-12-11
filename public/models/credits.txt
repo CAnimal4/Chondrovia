@@ -1,0 +1,25 @@
+Chondrovia model: left knee specimen S192803
+
+Source: Subject-specific knee models, data, and results for specimen S192803.
+https://doi.org/10.5281/zenodo.10521352
+License: CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/).
+
+Files: twelve registered surface meshes from STLs.zip, Raw MRI Scan STLs.
+The tibia and fibula are supplied together. Chondrovia crops the shafts,
+reduces the triangle count, transforms the scan coordinates, and groups the
+surfaces in a GLB. The patellar tendon overlay, cartilage wear and flexion
+animation are original illustrations. Flexion uses an approximate hinge with
+translation, patellar tracking, and soft tissue deformation.
+
+Muscle and blood vessel surfaces: BodyParts3D, © Database Center for Life
+Science. BodyParts3D 4.3 mirror:
+https://github.com/olivercase/body_parts_3d_api
+The adapted atlas surfaces are provided under CC BY-SA 2.1 Japan:
+https://creativecommons.org/licenses/by-sa/2.1/jp/
+They were cropped and fitted to S192803 at the knee. They come from a
+different reference body and are approximate overlays.
+The modeled tibial nerve, common fibular nerve, and quadriceps tendon
+are original illustrations.
+
+The medial sural cutaneous nerve is also a modeled overlay, branching from
+the illustrated tibial nerve. Tendon taper and fiber shading are authored.
