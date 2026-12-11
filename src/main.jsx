@@ -381,19 +381,19 @@ function App() {
         <h2>{contextPart ? targets[contextPart] : 'Nova'}</h2>
         <button type="button" onClick={() => setPopup(null)} aria-label="Close Nova">×</button>
       </div>
-      <form className="nova-composer" onSubmit={event => ask(event, contextPart)}>
-        <input ref={popupInput} value={prompt} onChange={e => setPrompt(e.target.value)} maxLength={240} placeholder="Ask Nova…" aria-label="Context command" />
-        <button className="nova-info-toggle" type="button" aria-label="Nova help and examples" aria-expanded={novaInfo} onClick={() => setNovaInfo(open => !open)}>i</button>
-        <button type="submit" aria-label="Apply command" disabled={busy || !prompt.trim()}>↑</button>
-      </form>
-      {novaInfo && <NovaInfo usage={usage} onClose={() => setNovaInfo(false)} />}
-      <ChatThread chat={chat} busy={busy} />
       {contextPart && <div className="quick-actions">
         <button onClick={() => runQuickAction({action:'hide', layer:contextPart})}>Hide</button>
         <button onClick={() => runQuickAction({action:'opacity',layer:contextPart,percent:selectedOpacity === 100 ? 25 : 100})}>{selectedOpacity === 100 ? 'Fade' : 'Restore opacity'}</button>
         <button onClick={() => runQuickAction({action:'focus',layer:contextPart})}>Focus</button>
       </div>}
       {contextPart && <label className="opacity-control"><span>Opacity</span><input type="range" min="5" max="100" value={selectedOpacity} onChange={e => changeOpacity(contextPart, Number(e.target.value))} /><output>{selectedOpacity}%</output></label>}
+      {novaInfo && <NovaInfo usage={usage} onClose={() => setNovaInfo(false)} />}
+      <ChatThread chat={chat} busy={busy} />
+      <form className="nova-composer" onSubmit={event => ask(event, contextPart)}>
+        <input ref={popupInput} value={prompt} onChange={e => setPrompt(e.target.value)} maxLength={240} placeholder="Ask Nova…" aria-label="Context command" />
+        <button className="nova-info-toggle" type="button" aria-label="Nova help and examples" aria-expanded={novaInfo} onClick={() => setNovaInfo(open => !open)}>i</button>
+        <button type="submit" aria-label="Apply command" disabled={busy || !prompt.trim()}>↑</button>
+      </form>
     </section>}
     <dialog ref={help} className="help-dialog">
       <form method="dialog">

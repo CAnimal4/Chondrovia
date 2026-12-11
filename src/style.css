@@ -129,6 +129,7 @@ dialog .source-link { background: none; color: var(--accent); padding: 4px 0 }
   background: #f7f9fbb5; backdrop-filter: blur(24px) saturate(135%);
   border: 1px solid #ffffffbf; border-radius: 19px; padding: 10px 12px 11px;
   box-shadow: 0 8px 33px #1a254022, 0 0 0 1px #1a274024; overscroll-behavior: contain;
+  display: flex; flex-direction: column; max-height: min(560px, calc(100svh - 24px)); overflow: hidden;
 }
 .popup-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px 0 5px }
 .nova-popup .popup-heading { cursor: grab; touch-action: none; user-select: none }
@@ -166,6 +167,8 @@ dialog .source-link { background: none; color: var(--accent); padding: 4px 0 }
   display: grid; gap: 7px; max-height: 300px; overflow-y: auto; overscroll-behavior: contain;
   padding: 2px 2px 4px; margin: 7px 0 9px; scrollbar-color: #aeb8c8 transparent; scrollbar-width: thin;
 }
+.nova-popup .nova-chat { flex: 1 1 auto; min-height: 0; max-height: none; margin: 8px 0; }
+.nova-popup .nova-composer { flex: 0 0 auto; }
 .chat-message { max-width: 94%; padding: 7px 9px; border: 1px solid #263b4315; border-radius: 9px; background: #fff; box-shadow: 0 2px 7px #18222608 }
 .chat-message > span { display: block; margin-bottom: 2px; color: #667487; font-size: 9px; font-weight: 700; letter-spacing: .035em }
 .chat-message p { margin: 0; color: var(--ink); font-size: 11px; line-height: 1.45; white-space: pre-wrap }
@@ -174,7 +177,7 @@ dialog .source-link { background: none; color: var(--accent); padding: 4px 0 }
 .chat-assistant { justify-self: start }
 .chat-typing { color: var(--muted) !important; font-style: italic }
 .nova-chat + .nova-composer { margin-top: 0 }
-.nova-popup .nova-chat { max-height: min(280px, 34svh); }
+.nova-popup .nova-chat { max-height: none; }
 .nova-popup .quick-actions { gap: 9px; margin: 6px 3px 0 }
 .nova-popup .quick-actions button { background: transparent; border: 0; padding: 2px 3px; color: #334765 }
 .nova-popup .quick-actions button:hover { background: #293e6612 }
