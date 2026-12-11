@@ -1,6 +1,7 @@
 {
   "name": "chondrovia",
   "main": "worker/index.js",
+  "account_id": "666faa580ee6a21306c1010ca38b1434",
   "compatibility_date": "2026-12-10",
   "workers_dev": true,
   "vars": { "NOVA_PAGES_ORIGINS": "https://canimal4.github.io" },
