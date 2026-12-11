@@ -15,7 +15,7 @@ Quick anatomy answers and common scene commands work locally. Hosted Nova answer
 
 Push changes to `main` to run the GitHub Actions deployment. The workflow builds and publishes the Cloudflare Worker site and the GitHub Pages site from the same commit. GitHub Pages calls the Cloudflare Worker for Nova, so both sites use the same AI service and shared quota.
 
-The workflow requires repository secrets named `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Create a Cloudflare token using the **Edit Cloudflare Workers** template, scoped to the account hosting Chondrovia. Add it in the GitHub repository's **Settings → Secrets and variables → Actions**. Never commit the token.
+To enable automatic Cloudflare deployment, add repository secrets named `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, then set the Actions variable `CLOUDFLARE_DEPLOY_ENABLED` to `true`. Create the token using Cloudflare's **Edit Cloudflare Workers** template, scoped to the account hosting Chondrovia. Add it in the GitHub repository's **Settings → Secrets and variables → Actions**. Never commit the token. The Pages deployment works independently while the Cloudflare workflow is disabled.
 
 The GitHub Pages build uses the `/Chondrovia/` project path; the Cloudflare build uses the root path. Both are generated from the same application code and assets on each successful deployment run.
 
