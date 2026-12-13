@@ -12,7 +12,7 @@ const apiUrl = `${apiBase}/api/nova`;
 const appBase = import.meta.env.BASE_URL;
 const allLayers = Object.fromEntries(names.map(id => [id, true]));
 const initialParts = {};
-const initialLayers = { ...allLayers, muscles: false, nerves: false, vessels: false, tendons: false };
+const initialLayers = { ...allLayers };
 const colors = { bone: '#bd9e78', cartilage: '#4b9189', menisci: '#84a69e', ligaments: '#b27862', muscles: '#9d4d50', nerves: '#b49247', vessels: '#775980', tendons: '#a39b82' };
 const grades = ['Smooth surface', 'Early surface changes', 'Patchy surface wear', 'More extensive wear', 'Severe surface loss'];
 
@@ -24,7 +24,7 @@ function App() {
   const [visible, setVisible] = useState(initialLayers);
   const [partFlags, setPartFlags] = useState(initialParts);
   const [opacity, setOpacity] = useState({});
-  const [degrees, setDegrees] = useState(0);
+  const [degrees, setDegrees] = useState(30);
   const [playing, setPlaying] = useState(false);
   const [popup, setPopup] = useState(null);
   const [contextPart, setContextPart] = useState(null);
