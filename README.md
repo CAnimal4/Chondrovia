@@ -15,10 +15,30 @@ Quick anatomy answers and common scene commands work locally. Hosted Nova answer
 
 Push changes to `main` to run the GitHub Actions deployment. The workflow builds and publishes the Cloudflare Worker site and the GitHub Pages site from the same commit. GitHub Pages calls the Cloudflare Worker for Nova, so both sites use the same AI service and shared quota.
 
-To enable automatic Cloudflare deployment, add repository secrets named `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, then set the Actions variable `CLOUDFLARE_DEPLOY_ENABLED` to `true`. Create the token using Cloudflare's **Edit Cloudflare Workers** template, scoped to the account hosting Chondrovia. Add it in the GitHub repository's **Settings → Secrets and variables → Actions**. Never commit the token. The Pages deployment works independently while the Cloudflare workflow is disabled.
+The workflow uses the existing CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets and CLOUDFLARE_DEPLOY_ENABLED variable. Pages uses /Chondrovia/ and the Worker uses /. To roll back this anatomy release, revert the release commit on main and push the revert through the same workflow. The previous verified revision was 246a37d.
 
-The GitHub Pages build uses the `/Chondrovia/` project path; the Cloudflare build uses the root path. Both are generated from the same application code and assets on each successful deployment run.
+## Inspect a condition
+
+Open Conditions or ask Nova “show a shin fracture”, “show a medial meniscus tear”, “show an ACL tear”, “add joint fluid”, “show bone spurs” or “set cartilage wear to grade 2”. PCL and lateral meniscus tears are also available. Compare with View healthy, leave inspection with ×, or use Undo or Clear all. Nova selects curated edits. Arbitrary pathology generation is unsupported.
+
+## Verification
+
+Run npm test for the offline commands, GLB checks and stubbed Worker. With the dev server running, use the following commands for the interaction suite.
+
+```sh
+npx playwright install chromium
+npm run test:browser
+npm run test:browser -- https://chondrovia.clark-alden.workers.dev/ https://canimal4.github.io/Chondrovia/
+```
 
 ## Anatomy and credits
 
-Bone, cartilage, meniscus, and ligament meshes use the left-knee S192803 MRI specimen dataset (CC0). Muscle and vessel reference geometry is adapted from BodyParts3D. Nerves and tendons are separately modeled overlays; wear and bending are illustrative. See [`public/models/credits.txt`](public/models/credits.txt) for sources and full attribution.
+See [sources, adaptations and licenses](public/models/credits.txt). The left knee is MRI-derived. The fibula boundary, registered atlas fit, procedural tissues, conditions and motion are approximate. This viewer is intended for education only and has no clinical validation.
+
+The GLBs are checked in. To regenerate them, supply the extracted specimen directory and the BodyParts3D OBJ files named in scripts/build-soft-tissue.py. Use a Python virtual environment.
+
+```sh
+python -m pip install numpy trimesh scipy fast_simplification manifold3d mapbox_earcut rtree shapely
+python scripts/build-clinical.py "/path/to/Raw MRI Scan STLs" public/models
+python scripts/build-soft-tissue.py /path/to/atlas public/models/knee-atlas-tissue.glb
+```

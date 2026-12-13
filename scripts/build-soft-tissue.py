@@ -5,6 +5,13 @@ import numpy as np
 import trimesh
 
 PARTS = {
+    'FJ1421M': ('muscles','gracilis'),
+    'FJ1423M': ('tendons','iliotibial_tract'),
+    'FJ1434M': ('muscles','sartorius'),
+    'FJ1435M': ('muscles','semimembranosus'),
+    'FJ1437M': ('muscles','soleus'),
+    'FJ1441M': ('muscles','vastus_intermedius'),
+    'FJ1442M': ('muscles','vastus_lateralis'),
     'FJ1394M': ('muscles', 'lateral_gastrocnemius'),
     'FJ1397M': ('muscles', 'medial_gastrocnemius'),
     'FJ1430M': ('muscles', 'popliteus'),
@@ -24,10 +31,21 @@ def main():
     scene = trimesh.Scene()
     for source, (layer, name) in PARTS.items():
         mesh = trimesh.load_mesh(args.source / (source + '.obj'))
-        mesh = mesh.slice_plane([0, 0, 270], [0, 0, 1])
-        mesh = mesh.slice_plane([0, 0, 477], [0, 0, -1])
+        if layer == 'muscles':
+            mesh=mesh.subdivide()
+            trimesh.smoothing.filter_taubin(mesh, iterations=6)
+        mesh = mesh.slice_plane([0, 0, 246], [0, 0, 1])
+        mesh = mesh.slice_plane([0, 0, 514], [0, 0, -1])
         x, y, z = mesh.vertices.T
-        mesh.vertices = np.column_stack((x - 76, z - 374, -60 - y)) * .001
+        # Fit the atlas plateau and posterior condyles to the specimen.
+        anterior = -y-83
+        anterior += np.maximum(0, anterior)*.27
+        if layer == 'vessels':
+            anterior = (anterior+19)*.48 - 39 + np.maximum(0,abs(z-376)-25)*.15
+            if layer=='vessels' and name.endswith('vein'):
+                anterior -= 4
+        mesh.vertices = np.column_stack(((x-74)*1.09, z-380, anterior)) * .001
+        mesh.merge_vertices()
         mesh.fix_normals()
         scene.add_geometry(mesh, node_name=f'{layer}__{name}', geom_name=name)
     args.output.write_bytes(scene.export(file_type='glb'))

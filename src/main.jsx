@@ -1,3 +1,4 @@
+import { conditions, conditionAction, safeBatch } from './conditions.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createScene } from './scene.js';
@@ -15,6 +16,9 @@ const colors = { bone: '#bd9e78', cartilage: '#4b9189', menisci: '#84a69e', liga
 const grades = ['Smooth surface', 'Early surface changes', 'Patchy surface wear', 'More extensive wear', 'Severe surface loss'];
 
 function App() {
+  const [changes,setChanges]=useState({});
+  const [review,setReview]=useState(null);
+  const [baseline,setBaseline]=useState(false);
   const [visible, setVisible] = useState(initialLayers);
   const [partFlags, setPartFlags] = useState(initialParts);
   const [opacity, setOpacity] = useState({});
@@ -53,20 +57,21 @@ function App() {
     const signal = new AbortController();
     const refreshUsage = () => fetch(apiUrl, { signal: signal.signal, cache: 'no-store' }).then(r => r.json()).then(data => setUsage(data.usage ?? null)).catch(() => {});
     refreshUsage();
+    const refreshTimer=setInterval(()=>{if(!document.hidden && !requestActive.current) refreshUsage()},60000);
     window.addEventListener('focus', refreshUsage);
-    return () => { window.removeEventListener('focus', refreshUsage); signal.abort(); scene.current?.dispose(); };
+    return () => { clearInterval(refreshTimer); window.removeEventListener('focus', refreshUsage); signal.abort(); scene.current?.dispose(); };
   }, []);
 
-  useEffect(() => { scene.current?.update(visible, partFlags, opacity, grade); }, [visible, partFlags, opacity, grade]);
+  useEffect(() => { scene.current?.update(visible, partFlags, opacity, baseline ? 0 : grade, baseline ? {} : changes, review); }, [visible, partFlags, opacity, grade, changes, review, baseline]);
   useEffect(() => { scene.current?.pose(degrees); }, [degrees]);
   useEffect(() => {
     if (!playing) return;
     let frame;
-    const start = performance.now();
     const duration = 3800;
+    const start = performance.now()-Math.acos(1-degrees/55)*duration/(2*Math.PI);
     const tick = now => {
       const elapsed = (now - start) % duration;
-      setDegrees(Math.round(50 - 50 * Math.cos(elapsed / duration * Math.PI * 2)));
+      setDegrees(Math.round(55 - 55 * Math.cos(elapsed / duration * Math.PI * 2)));
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
@@ -117,7 +122,7 @@ function App() {
     window.addEventListener('resize', reposition);
     return () => { cancelAnimationFrame(frame); window.removeEventListener('resize', reposition); };
   }, [popup, chat, busy, novaInfo]);
-  useEffect(() => { scene.current?.view(angle); }, [angle]);
+
 
   function startPopupDrag(event) {
     if (event.target.closest('button')) return;
@@ -144,7 +149,18 @@ function App() {
     if (popupDrag.current?.pointerId === event.pointerId) popupDrag.current = null;
   }
 
+  function examine(id) {
+    if(matchMedia('(max-width: 670px)').matches) setPanel(false);
+    setBaseline(false);
+    setPlaying(false);
+    setDegrees(0);
+    setReview(id);
+    scene.current?.inspect(id);
+  }
+
   function chooseView(view) {
+    setReview(null);
+    setBaseline(false);
     setAngle(view);
     scene.current?.view(view);
   }
@@ -152,6 +168,7 @@ function App() {
   function chooseGrade(next) {
     setGrade(next);
     setLayer('cartilage', true);
+    changeOpacity('cartilage',100);
   }
 
   function setLayer(id, checked) {
@@ -171,16 +188,38 @@ function App() {
     const { action, layer } = command;
     let feedback = '';
     if (layer) lastTarget.current = layer;
-    if (action === 'undo') {
+    setBaseline(false);
+    if (action === 'condition') {
+      const item=conditions[command.id];
+      setChanges(old=>({...old,[command.id]:command.enabled}));
+      if(command.enabled){
+        if(command.id==='effusion') setPartFlags(old=>({...old,effusion:true}));
+        if(Object.hasOwn(targets,item.part)){
+          setPartFlags(old=>({...old,[item.part]:true}));
+          changeOpacity(item.part,100);
+          lastTarget.current=item.part;
+        }
+        if(command.id==='spurs') { setPartFlags(old=>({...old,tibia:true})); changeOpacity('tibia',100); }
+        examine(command.id);
+      } else if(review===command.id) chooseView(angle);
+      return (command.enabled?'Showing ':'Removed ')+item.label.replace(/^Tibial/,'a tibial').replace(/^Joint/,'joint').replace(/^Osteophytes/,'osteophytes')+'.';
+    } else if(action==='clear_conditions'){
+      setChanges({});
+      setGrade(0);
+      chooseView(angle);
+      return 'Cleared the illustrations and cartilage wear.';
+    } else if (action === 'undo') {
       const old = history.current.pop();
       if (!old) return 'There is no recent change to undo.';
       setVisible(old.visible);
       setPartFlags(old.partFlags);
       setOpacity(old.opacity);
+      setChanges(old.changes);
       setGrade(old.grade);
       setDegrees(old.degrees);
       setPlaying(false);
       chooseView(old.angle);
+      if(old.review){setReview(old.review); scene.current?.inspect(old.review)}
       lastTarget.current = old.lastTarget;
       feedback = 'Undid the last change.';
     } else if (action === 'show_all') {
@@ -188,12 +227,14 @@ function App() {
       feedback = 'Showing all layers.';
     } else if (action === 'compare') {
       setVisible(Object.fromEntries(names.map(id => [id, command.layers.includes(id)])));
-      setPartFlags(Object.fromEntries(command.layers.filter(id => !Object.hasOwn(layers, id)).map(id => [id, true])));
+      setPartFlags({effusion:false,...Object.fromEntries(command.layers.filter(id => !Object.hasOwn(layers, id)).map(id => [id, true]))});
       feedback = 'Showing ' + command.layers.map(id => targets[id]).join(' and ') + '.';
     } else if (action === 'grade') {
       chooseGrade(command.grade);
+      if(command.grade) examine('wear'); else if(review==='wear') chooseView(angle);
       feedback = 'Set the illustrative cartilage wear to grade ' + command.grade + '.';
     } else if (action === 'reset') {
+      setChanges({}); lastTarget.current=null;
       setGrade(0);
       setVisible(initialLayers);
       setPartFlags(initialParts);
@@ -210,6 +251,7 @@ function App() {
       if (action === 'flex') setDegrees(command.degrees);
       feedback = action === 'flex' ? 'Set the knee angle to ' + command.degrees + '°.' : action === 'play' ? 'Started the flexion preview.' : 'Paused the flexion preview.';
     } else if (action === 'focus') {
+      if(Object.hasOwn(layers,layer)) setLayer(layer,true); else setPartFlags(old=>({...old,[layer]:true}));
       scene.current?.focus(layer);
       feedback = 'Focused on ' + targets[layer] + '.';
     } else if (action === 'opacity') {
@@ -219,7 +261,7 @@ function App() {
       if (action === 'isolate') {
         const group = Object.hasOwn(layers, layer);
         setVisible(Object.fromEntries(names.map(id => [id, group && id === layer])));
-        setPartFlags(group ? {} : { [layer]: true });
+        setPartFlags(group ? {effusion:false} : {effusion:false, [layer]: true });
       } else if (Object.hasOwn(layers, layer)) {
         setLayer(layer, action === 'show');
       } else {
@@ -239,9 +281,15 @@ function App() {
 
   function applyBatch(commands) {
     if (commands.some(command => command.action !== 'undo')) {
-      history.current = [...history.current.slice(-11), { visible, partFlags, opacity, grade, degrees, angle, lastTarget: lastTarget.current }];
+      history.current = [...history.current.slice(-11), { changes, review, visible, partFlags, opacity, grade, degrees, angle, lastTarget: lastTarget.current }];
     }
-    return commands.map(apply);
+    if(review && commands.some(c=>['isolate','compare','show_all','hide','show','focus','opacity','play','flex'].includes(c.action))) chooseView(angle);
+    const result=commands.map(apply);
+    if (commands.length>1 && ['flex','play','focus','view'].includes(commands.at(-1).action)){
+      setReview(null);
+      if(['flex','play'].includes(commands.at(-1).action) && !commands.some(c=>c.action==='focus'||c.action==='view')) chooseView(angle);
+    }
+    return result;
   }
 
   function addChatMessage(role, text) {
@@ -276,15 +324,15 @@ function App() {
     try {
       const response = await fetch(apiUrl, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: value, selected: context, degrees, grade, angle,
+        body: JSON.stringify({ prompt: value, selected: context, conditions: changes, degrees, grade, angle,
           history: chat.slice(-6).map(({ role, text }) => ({ role, text: text.slice(0, 140) })) }),
         signal: AbortSignal.timeout(18000)
       });
       const result = await response.json();
       if (result.usage) setUsage(result.usage);
-      const commands = (result.commands ?? []).slice(0, 5).map(validAction).filter(Boolean);
-      const changes = commands.length ? applyBatch(commands) : [];
-      const reply = [result.answer, ...changes].filter(Boolean).join(' ');
+      const commands = safeBatch(value,Array.isArray(result.commands)?result.commands.map(validAction):[], context);
+      const confirmations = commands.length ? applyBatch(commands) : [];
+      const reply = [result.answer, ...confirmations].filter(Boolean).join(' ');
       addChatMessage('assistant', reply || result.error || 'I couldn’t answer that yet. Try naming a knee structure or describing one change.');
     } catch {
       fetch(apiUrl, { cache: 'no-store' }).then(r => r.json()).then(data => setUsage(data.usage ?? null)).catch(() => {});
@@ -309,11 +357,16 @@ function App() {
       <section className="viewport" aria-label="Interactive knee model">
         <div className="canvas" ref={host}></div>
         {loading && <div role="status" className="loading">{loading}</div>}
-        {!loading && !names.some(id => visible[id]) && <div className="loading">All layers are hidden.</div>}
+        {!loading && !(changes.effusion && partFlags.effusion!==false && !baseline) && !names.some(id => Object.keys(structures[id]).some(part=>partFlags[part]??visible[id])) && <div className="loading">All layers are hidden.</div>}
+        {review && <div className="review">
+          <strong>{conditions[review]?.label ?? 'Medial wear · '+grade}</strong>
+          <button aria-pressed={baseline} onClick={()=>setBaseline(v=>!v)}>{baseline?'Show changes':'View healthy'}</button>
+          <button aria-label="Exit inspection" onClick={()=>chooseView(angle)}>×</button>
+        </div>}
         <div className="camera">
           <div className="camera-controls" aria-label="Camera angle">
             {[['orbit','3D'],['front','Front'],['side','Side'],['back','Back']].map(([id, label]) =>
-              <button key={id} aria-pressed={angle === id} onClick={() => chooseView(id)}>{label}</button>
+              <button key={id} aria-pressed={!review && angle === id} onClick={() => chooseView(id)}>{label}</button>
             )}
           </div>
 
@@ -326,10 +379,11 @@ function App() {
       <aside className="inspector" id="studio-controls" hidden={!panel}>
         <nav className="inspector-tabs" aria-label="Viewer controls">
           <button aria-pressed={inspectorTab === 'layers'} onClick={() => setInspectorTab('layers')}>Anatomy</button>
+          <button aria-pressed={inspectorTab === 'conditions'} onClick={()=>setInspectorTab('conditions')}>Conditions</button>
           <button aria-pressed={inspectorTab === 'nova'} onClick={() => setInspectorTab('nova')}>Nova</button>
         </nav>
         <section hidden={inspectorTab !== 'layers'}>
-          <div className="section-head"><h2>Layers</h2><button className="text-button" onClick={showAll}>Show all</button></div>
+          <div className="section-head"><h2>Layers</h2><button className="text-button" onClick={()=>applyBatch([{action:'show_all'}])}>Show all</button></div>
           <div className="layers">
             {names.map(id => <div className="layer-group" key={id} data-nova-part={id}>
               <div className="layer">
@@ -338,7 +392,7 @@ function App() {
                 <span className="swatch" style={{backgroundColor: colors[id]}}></span>
                 <label className="layer-control">
                   <span>{layers[id]}</span>
-                  <input type="checkbox" role="switch" checked={visible[id]} onChange={e => setLayer(id, e.target.checked)} />
+                  <input type="checkbox" role="switch" checked={Object.keys(structures[id]).some(part=>partFlags[part]??visible[id])} onChange={e => applyBatch([{action:e.target.checked?"show":"hide",layer:id}])} />
                   <span className="switch" aria-hidden="true"></span>
                 </label>
               </div>
@@ -346,23 +400,32 @@ function App() {
                 {Object.entries(structures[id]).map(([part, label]) =>
                   <label key={part} data-nova-part={part}>
                     <span>{label}</span><input type="checkbox" checked={partFlags[part] ?? visible[id]}
-                      onChange={e => { const checked = e.target.checked; setPartFlags(old => ({ ...old, [part]: checked })); }} />
+                      onChange={e => { const checked = e.target.checked; applyBatch([{action:checked?"show":"hide",layer:part}]); }} />
                   </label>
                 )}
               </div>}
             </div>)}
           </div>
         </section>
-        <section hidden={inspectorTab !== 'layers'}>
+        <section hidden={inspectorTab!=='conditions'} className="conditions">
+          <div className="section-head"><h2>Illustrations</h2><button className="text-button" onClick={()=>applyBatch([{action:'clear_conditions'}])}>Clear all</button></div>
+          {Object.entries(conditions).map(([key,item])=><div className="condition" key={key}>
+            <button disabled={!!loading} onClick={()=>applyBatch([conditionAction(key)])}>{item.label}</button>
+            <input type="checkbox" aria-label={item.label} checked={!!changes[key]} disabled={!!loading} onChange={e=>applyBatch([conditionAction(key,e.target.checked)])}/>
+          </div>)}
+          <p>Select a name to inspect it. Uncheck to remove.</p>
+          <button className="text-button" onClick={()=>apply({action:'undo'})}>↶ Undo</button>
+        </section>
+        <section hidden={inspectorTab === 'nova'}>
           <h2>Cartilage wear</h2>
           <div className="grade-detail"><span>GRADE</span><span>{grades[grade]}</span></div>
           <div className="grades" aria-label="Cartilage wear grade">
-            {grades.map((label, i) => <button key={label} aria-label={'Grade ' + i + ' · ' + label} aria-pressed={grade === i} onClick={() => chooseGrade(i)}>{i}</button>)}
+            {grades.map((label, i) => <button key={label} aria-label={'Grade ' + i + ' · ' + label} aria-pressed={grade === i} onClick={() => applyBatch([{action:"grade",grade:i}])}>{i}</button>)}
           </div>
         </section>
         <section className="motion" hidden={inspectorTab !== 'layers'}>
-          <div className="section-head"><h2>Flexion</h2><button className="text-button" aria-pressed={playing} onClick={() => setPlaying(value => !value)}>{playing ? 'Pause' : 'Play'}</button></div>
-          <label><span>Joint angle</span><output>{degrees}°</output><input type="range" min="0" max="110" value={degrees} onChange={e => { setPlaying(false); setDegrees(Number(e.target.value)); }} /></label>
+          <div className="section-head"><h2>Flexion</h2><button className="text-button" aria-pressed={playing} onClick={() => applyBatch([{action:playing?'pause':'play'}])}>{playing ? 'Pause' : 'Play'}</button></div>
+          <label><span>Joint angle</span><output>{degrees}°</output><input type="range" min="0" max="110" value={degrees} onChange={e => { if(review) chooseView(angle); setPlaying(false); setDegrees(Number(e.target.value)); }} /></label>
           
         </section>
         <section className="nova" hidden={inspectorTab !== 'nova'}>
@@ -401,12 +464,13 @@ function App() {
         <dl>
           <dt>Explore</dt><dd>Drag to turn the knee. Scroll or pinch to zoom. Choose 3D, Front, Side, or Back for a preset view.</dd>
           <dt>Layers</dt><dd>Use a switch to show or hide an anatomy group. Open its arrow to control individual structures; hiding outer layers helps reveal deeper ones.</dd>
+          <dt>Conditions</dt><dd>Select an illustration to inspect it. View healthy temporarily removes all changes. Close the close-up with × and use Clear all to restore the surfaces.</dd>
           <dt>Wear</dt><dd>Choose grade 0–4 to preview an illustrative cartilage surface change.</dd>
           <dt>Flexion</dt><dd>Move the joint angle slider or press Play to preview the knee bending.</dd>
         </dl>
         <section className="help-credits" aria-label="Model credits">
           <h3>Model credits</h3>
-          <p>Bone, cartilage, meniscus, and ligament meshes come from the left-knee S192803 MRI specimen dataset (CC0). Muscle and vessel reference geometry is adapted from BodyParts3D; nerves and tendons are separately modeled overlays. Wear and bending are illustrative. <a href={`${appBase}models/credits.txt`}>View sources and full attribution.</a></p>
+          <p>Bone, cartilage, meniscus, and ligament meshes come from the left-knee S192803 MRI specimen dataset (CC0). Muscles, vessels and the iliotibial tract are adapted from BodyParts3D. Nerves and tendons are modeled overlays. The fibula boundary, injuries, wear and bending are illustrative. For education only. <a href={`${appBase}models/credits.txt`}>View sources and full attribution.</a></p>
         </section>
       </form>
     </dialog>
@@ -432,6 +496,7 @@ function NovaInfo({ usage, onClose }) {
     <div className="nova-examples">
       <div><span>Basic</span><p>“Hide the ACL” · “What does the meniscus do?”</p></div>
       <div><span>Explore</span><p>“Make the cartilage translucent” · “Show only the tibial nerve and popliteal artery”</p></div>
+      <div><span>Conditions</span><p>“Show a shin fracture” · “Add a lateral meniscus tear” · “Clear all injuries”</p></div>
       <div><span>Advanced</span><p>“Set wear to grade 2, focus the medial meniscus, then bend to 45°” · “Compare ACL and PCL at 30°” · Select the ACL and ask, “What does it do, and how does it help stabilize the knee?”</p></div>
     </div>
     <p className="nova-info-credits">{usage ? `${usage.limit} hosted AI requests per day across everyone; resets daily. ` : 'Hosted AI allowance is currently unavailable. ' }Common commands and quick anatomy answers work offline without using this allowance. Anatomy and model sources are in <a href={`${appBase}models/credits.txt`} target="_blank" rel="noreferrer">model credits</a>.</p>

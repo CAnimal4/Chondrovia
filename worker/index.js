@@ -1,3 +1,4 @@
+import { conditions, safeBatch } from '../src/conditions.js';
 import { DurableObject } from 'cloudflare:workers';
 import { targets, validAction } from '../src/commands.js';
 
@@ -30,14 +31,14 @@ export class NovaQuota extends DurableObject {
     });
   }
 
-  async refund() {
+  async refund(reservedUntil) {
     return this.ctx.storage.transaction(async storage => {
       const now = new Date();
       const day = now.toISOString().slice(0, 10);
       const resetAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString();
       const stored = await storage.get('daily');
       const used = stored?.day === day ? stored.used : 0;
-      const next = Math.max(0, used - 1);
+      const next = resetAt === reservedUntil ? Math.max(0, used - 1) : used;
       await storage.put('daily', { day, used: next });
       return { limit: DAILY_LIMIT, remaining: DAILY_LIMIT - next, resetAt };
     });
@@ -79,7 +80,7 @@ export default {
         const { done, value } = await reader.read();
         if (done) break;
         bytes += value.byteLength;
-        if (bytes > 2048) {
+        if (bytes > 6144) {
           await reader.cancel();
           return respond({ error: 'The prompt is too long.' }, 413);
         }
@@ -91,6 +92,7 @@ export default {
         .filter(item => ['user', 'assistant'].includes(item?.role) && typeof item?.text === 'string')
         .map(item => ({ role: item.role, content: item.text.slice(0, 200) })) : [];
       scene = {
+        conditions: Object.keys(conditions).filter(id=>input.conditions?.[id]===true),
         degrees: Number.isInteger(input.degrees) && input.degrees >= 0 && input.degrees <= 110 ? input.degrees : 0,
         grade: Number.isInteger(input.grade) && input.grade >= 0 && input.grade <= 4 ? input.grade : 0,
         angle: ['front', 'side', 'back', 'orbit'].includes(input.angle) ? input.angle : 'orbit'
@@ -104,7 +106,7 @@ export default {
     }
 
     const asksForInformation = /^(?:(?:can|could|would) you (?:please )?)?(?:what|why|how|where|when|who|which|explain|describe|tell me|what's|whats|who's|how's)\b/i.test(prompt.trim()) || /\b(?:purpose|function|role) of\b/i.test(prompt) || /\?\s*$/.test(prompt);
-    const actionVerb = '(?:hide|show|remove|restore|isolate|focus|make|set|change|bend|flex|turn|rotate|compare|display|apply|generate|reset|undo|play|pause|increase|decrease|adjust|switch)';
+    const actionVerb = '(?:add|simulate|illustrate|clear|visualize|hide|show|remove|restore|isolate|focus|make|set|change|bend|flex|turn|rotate|compare|display|apply|generate|reset|undo|play|pause|increase|decrease|adjust|switch)';
     const beginsWithAction = new RegExp('^(?:please\\s+)?' + actionVerb + '\\b', 'i').test(prompt)
       || new RegExp('^(?:can|could|would) you (?:please\\s+)?' + actionVerb + '\\b', 'i').test(prompt);
     const followsQuestionWithAction = new RegExp('(?:\\b(?:then|and then|and)\\s+|[.!?]\\s*)' + actionVerb + '\\b', 'i').test(prompt);
@@ -122,6 +124,7 @@ export default {
             '{"action":"flex","degrees":0-110}, {"action":"grade","grade":0-4}, {"action":"view","view":"front|side|back|orbit"},',
             '{"action":"reset"}, {"action":"play"}, {"action":"pause"}, {"action":"undo"}, {"action":"show_all"}, {"action":"compare","layers":[target,target]}. Use only one exact action per command and integer values.',
             'A transparency of 70% means an opacity of 30%. Resolve relative commands against scene, for example bend 15 more means current degrees plus 15, clamped to 110. Use compare for show only several structures. Use selected for pronouns like it, this, or that unless the request names a target.',
+            'Illustrations use {"action":"condition","id":"fracture","enabled":true} or false to remove, or {"action":"clear_conditions"}. Available IDs: '+JSON.stringify(Object.fromEntries(Object.entries(conditions).map(([k,v])=>[k,v.label])))+'. Only upper tibial shaft fracture and radial meniscus tears are available. Ask for a side if unclear. Unsupported changes require empty commands and a brief explanation. Never say an edit was applied, the viewer confirms edits.',
             'Target IDs and names: ' + JSON.stringify(targets) + '. Explain general anatomy in up to two plain sentences. For injury, diagnosis, or treatment questions, limit the answer to general educational anatomy. The joint is MRI-derived; muscle and vessel overlays use a reference atlas; nerves, tendons, motion and wear are illustrative. Do not invent scene details.'
           ].join(' ') },
           ...history,
@@ -142,7 +145,7 @@ export default {
           if (!response) response = { commands: [], answer: questionOnly ? clean.slice(0, 420) : 'I couldn’t safely turn that into a scene change. Try naming a structure and the change you want.' };
         }
       } else response = output;
-      const commands = Array.isArray(response?.commands) ? response.commands.slice(0, 5).map(validAction).filter(Boolean) : [];
+      const commands = safeBatch(prompt,Array.isArray(response?.commands) ? response.commands.map(validAction) : [], selected);
       if (/^\s*(?:please\s+)?(?:show only|only show|keep only)\b/i.test(prompt)) {
         const firstOther = commands.findIndex(command => command.action !== 'show');
         const count = firstOther < 0 ? commands.length : firstOther;
@@ -152,6 +155,7 @@ export default {
       }
       let answer = typeof response?.answer === 'string' ? response.answer.trim().slice(0, 420) : '';
       if (questionOnly) commands.length = 0;
+      if (response?.commands?.length && !commands.length && !questionOnly) answer='I couldn’t match that change to the model. Try a condition from the Conditions tab.';
       if (questionOnly && !answer) {
         const promptLower = prompt.toLowerCase();
         const namedTopic = Object.keys(targets).sort((a, b) => targets[b].length - targets[a].length).find(id => promptLower.includes(targets[id].toLowerCase()));
@@ -191,7 +195,7 @@ export default {
       }
       return respond({ commands, answer, usage });
     } catch {
-      const currentUsage = await quota.refund();
+      const currentUsage = await quota.refund(usage.resetAt);
       return respond({ usage: currentUsage, error: 'Hosted AI is temporarily unavailable. Quick commands and manual controls still work.' }, 503);
     }
   }

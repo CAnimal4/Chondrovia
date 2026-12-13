@@ -1,3 +1,4 @@
+import { conditions } from './conditions.js';
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -18,6 +19,10 @@ function band(points, width, depth, mat, type = 'tendon') {
   const curve = new T.CatmullRomCurve3(points.map(p => new T.Vector3(...p)));
   const steps = 64, sides = 20;
   const frames = curve.computeFrenetFrames(steps, false);
+  if(type==='tendon') for(let i=0;i<=steps;i++){
+    frames.normals[i].crossVectors(frames.tangents[i],new T.Vector3(0,0,1)).normalize();
+    frames.binormals[i].crossVectors(frames.tangents[i],frames.normals[i]).normalize();
+  }
   const vertices = [], indices = [];
   const colors = [];
   for (let i = 0; i <= steps; i++) {
@@ -46,7 +51,7 @@ function band(points, width, depth, mat, type = 'tendon') {
   return new T.Mesh(geo, mat);
 }
 
-function addSurfaceDetail(geometry, layer) {
+function addSurfaceDetail(geometry, layer, id) {
   const position = geometry.attributes.position;
   const color = new T.Float32BufferAttribute(new Float32Array(position.count * 3), 3);
   for (let i = 0; i < position.count; i++) {
@@ -55,7 +60,11 @@ function addSurfaceDetail(geometry, layer) {
     const broad = Math.sin(x * 84 + z * 139) * Math.cos(y * 95 - z * 135);
     const fibers = Math.sin(x * 2750 + z * 2330 + Math.sin(y * 65 + x * 30) * 2);
     const depth = layer === 'muscles' ? .87 + .065 * fibers + .055 * broad : layer === 'ligaments' ? .92 + .04 * fibers + .03 * broad : .92 + .045 * broad + .027 * grain;
-    color.setXYZ(i, depth, depth - .009 * broad, depth - .018 * broad);
+    const quad=id.startsWith('vastus_') || id==='rectus_femoris';
+    const hamstring=['semitendinosus','semimembranosus','biceps_femoris','sartorius','gracilis'].includes(id);
+    const tendon=quad ? 1-T.MathUtils.smoothstep(y+.006*fibers,.032,.079) :
+      hamstring ? 1-T.MathUtils.smoothstep(y+.005*fibers,-.02,.038) : 0;
+    color.setXYZ(i, depth*(1+.95*tendon), depth*(1+7*tendon)-.009*broad, depth*(1+4.7*tendon)-.018*broad);
   }
   geometry.setAttribute('color', color);
 }
@@ -63,18 +72,28 @@ function addSurfaceDetail(geometry, layer) {
 function paintWear(geometry, grade) {
   const points = geometry.attributes.position;
   const colors = geometry.attributes.color;
-  const healthy = new T.Color('#9cbcb5');
+  const healthy = new T.Color('#b4d4d3');
+  const rest=geometry.userData.healthy ??= points.array.slice();
+  const delta=geometry.attributes._wear;
+  points.array.set(rest);
   const worn = new T.Color(grade >= 4 ? '#bd9370' : '#ae7257');
   const sample = new T.Color();
   for (let i = 0; i < points.count; i++) {
     const x = points.getX(i), y = points.getY(i), z = points.getZ(i);
     const ripples = .58 + .21 * Math.sin(x * 890 + z * 550) + .19 * Math.sin(z * 990 - y * 790);
-    const patch = Math.exp(-((x - .019) ** 2 + (z - .006) ** 2 + (y + .015) ** 2) / (.000035 * (1 + grade)));
-    const damage = grade ? T.MathUtils.smoothstep(patch * ripples + grade * .09, .37, .78) : 0;
+    const patch = Math.exp(-((x + .022) ** 2 + (z + .002) ** 2 + (y + .009) ** 2) / (.000044 * (1 + grade)));
+    const damage = grade ? T.MathUtils.smoothstep(patch * (ripples + grade * .17), .19, .79) : 0;
+    if (delta && grade) {
+      const d=damage*[0,.05,.28,.57,.91][grade];
+      points.setXYZ(i,x+d*delta.getX(i),y+d*delta.getY(i),z+d*delta.getZ(i));
+    }
     sample.copy(healthy).lerp(worn, damage).multiplyScalar(.94 + .05 * ripples);
     colors.setXYZ(i, sample.r, sample.g, sample.b);
   }
   colors.needsUpdate = true;
+  points.needsUpdate=true;
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
 }
 
 export function createScene(host, loaded, failed) {
@@ -93,6 +112,7 @@ export function createScene(host, loaded, failed) {
   controls.maxDistance = .9;
   const target = new T.Vector3(0, .002, .004);
   controls.target.copy(target);
+  for(const v of Object.values(views)) v.setLength(.56);
   camera.position.copy(views.orbit).add(target);
   scene.add(new T.HemisphereLight(0xfff6ed, 0x79716a, 1.95));
   for (const [color, intensity, position] of [
@@ -103,15 +123,27 @@ export function createScene(host, loaded, failed) {
     scene.add(light);
   }
 
-  const groups = Object.fromEntries(Object.keys(layers).map(id => [id, new T.Group()]));
+  const groups = Object.fromEntries([...Object.keys(layers),'fluid'].map(id => [id, new T.Group()]));
   scene.add(...Object.values(groups));
   const ivory = material(0xd5c4aa, .47);
   const cartilageMaterial = material(0xffffff, .36);
   cartilageMaterial.vertexColors = true;
   const meniscusMaterial = material(0x95a6a3, .56);
   const ligamentMaterial = material(0xae887a, .61);
-  const materials = { bone: ivory, cartilage: cartilageMaterial, menisci: meniscusMaterial, ligaments: ligamentMaterial, muscles: material(0x8c4146,.66), vessels: material(0x854051,.52), nerves: material(0xd0ac56,.57), tendons: material(0xc7b89b,.61) };
+  const materials = { fluid: material(0x6baacb,.16), bone: ivory, cartilage: cartilageMaterial, menisci: meniscusMaterial, ligaments: ligamentMaterial, muscles: material(0x8c4146,.66), vessels: material(0x854051,.52), nerves: material(0xd0ac56,.57), tendons: material(0xc7b89b,.61) };
   const byPart = new Map();
+  const originals=new Map(), variants=new Map();
+  let active={}, inspect=null;
+  function syncVariants(){
+    for(const [key,info] of Object.entries(conditions)){
+      const id=info.part;
+      const desired=active[key]?variants.get(id):originals.get(id);
+      if(byPart.get(id)===desired) continue;
+      byPart.get(id)?.removeFromParent();
+      byPart.delete(id);
+      if(desired) addPart(desired,desired.userData.layer,id);
+    }
+  }
   const ray = new T.Raycaster();
   const cursor = new T.Vector2();
   const lowerPivot = new T.Vector3(0, .004, -.010);
@@ -126,16 +158,29 @@ export function createScene(host, loaded, failed) {
     groups[layer].add(node);
     byPart.set(id, node);
   }
+  let dirty = true;
   function updateVisibility() {
+    dirty = true;
     for (const [id, mesh] of byPart) {
       const layer = mesh.userData.layer;
       mesh.visible = displayedParts[id] ?? displayedLayers[layer] ?? true;
-      const amount = (opacity[id] ?? opacity[layer] ?? 100) / 100;
+      const parent=id==='spurs'?'tibia':id;
+      if(id==='spurs') mesh.visible=displayedParts.tibia ?? displayedLayers.bone ?? true;
+      let amount = (opacity[parent] ?? opacity[layer] ?? 100) / 100;
+      if(id==='effusion') amount=.62;
+      if(inspect==='wear' && id==='femoral_cartilage') amount=.12;
+      if(inspect && ![conditions[inspect]?.part, ...(inspect==='wear'?Object.keys(structures.cartilage):[])].includes(id)) {
+        const deep=['acl','pcl','medial','lateral','wear'].includes(inspect);
+        if(inspect==='spurs' && layer==='ligaments') amount=.1;
+        if(deep && ['muscles','tendons','vessels','nerves','fluid'].includes(layer)) mesh.visible=false;
+        if (deep || ['muscles','tendons','vessels','nerves'].includes(layer)) amount=Math.min(amount,deep ? .12 : .14);
+      }
       mesh.material.opacity = amount;
       const transparent = amount < 1;
+      mesh.material.depthWrite = !transparent || Boolean(inspect && amount<.2);
       if (mesh.material.transparent !== transparent) {
         mesh.material.transparent = transparent;
-        mesh.material.depthWrite = !transparent;
+
         mesh.material.needsUpdate = true;
       }
     }
@@ -145,7 +190,7 @@ export function createScene(host, loaded, failed) {
     rotation.setFromAxisAngle(axis, angle);
     const slide = Math.sin(angle) * .004;
     for (const [id, mesh] of byPart) {
-      const moving = id === 'tibia' || id.includes('tibial_') || id.endsWith('_meniscus');
+      const moving = ['tibia','fibula','spurs','soleus'].includes(id) || id.endsWith('_tibial_cartilage') || id.endsWith('_meniscus');
       if (moving) {
         mesh.quaternion.copy(rotation);
         mesh.position.copy(lowerPivot).sub(near.copy(lowerPivot).applyQuaternion(rotation));
@@ -155,13 +200,14 @@ export function createScene(host, loaded, failed) {
         mesh.position.y = -Math.sin(angle) * .008;
         mesh.position.z = -Math.sin(angle) * .008;
       } else if (mesh.userData.rest) {
+        if (!mesh.visible) continue;
         const position = mesh.geometry.attributes.position;
         const rest = mesh.userData.rest;
         const min = mesh.userData.minY, max = mesh.userData.maxY;
         for (let i = 0; i < position.count; i++) {
           near.fromArray(rest, i * 3);
           let weight = 1 - T.MathUtils.smoothstep(near.y, min, max);
-          if (['quadriceps_tendon', 'rectus_femoris', 'vastus_medialis'].includes(id)) {
+          if ((id==='quadriceps_tendon'||id==='rectus_femoris'||id.startsWith('vastus_'))) {
             near.y -= weight * Math.sin(angle) * .009;
             near.z -= weight * Math.sin(angle) * .008;
             weight = 0;
@@ -193,11 +239,11 @@ export function createScene(host, loaded, failed) {
   let currentGrade = 0;
 
   // The patellar tendon is an illustrative overlay, separate from the MRI surfaces.
-  const tendon = band([[-.001,-.003,.044],[-.002,-.012,.042],[-.003,-.024,.037],[-.004,-.039,.030],[-.004,-.050,.025]], .009,.0028,materials.tendons.clone());
+  const tendon = band([[-.001,-.003,.052],[.001,-.012,.049],[.004,-.024,.042],[.007,-.039,.035],[.009,-.052,.029]], .009,.0028,materials.tendons.clone());
   addPart(tendon, 'tendons', 'patellar_ligament');
   rigLigament(tendon);
   for (const [id, layer, points, width, depth] of [
-    ['quadriceps_tendon','tendons', [[-.007,.092,.041],[-.006,.071,.044],[-.004,.053,.049],[-.002,.041,.051],[0,.033,.050]],.014,.0037],
+    ['quadriceps_tendon','tendons', [[-.007,.128,.039],[-.006,.076,.043],[-.004,.053,.052],[-.002,.041,.055],[0,.033,.054]],.014,.0037],
     ['tibial_nerve','nerves', [[.005,.104,-.041],[.009,.041,-.044],[.004,-.006,-.049],[-.004,-.047,-.044],[-.012,-.105,-.030]],.0025,.002],
     ['medial_sural_nerve','nerves', [[.004,-.016,-.047],[-.006,-.032,-.057],[-.013,-.059,-.061],[-.018,-.102,-.054]],.00095,.0008],
     ['fibular_nerve','nerves', [[.008,.045,-.044],[.027,.015,-.043],[.046,-.018,-.035],[.053,-.042,-.022],[.048,-.070,.001],[.043,-.101,.018]],.0019,.0015]
@@ -213,7 +259,7 @@ export function createScene(host, loaded, failed) {
   const aim = target.clone();
   const currentOrbit = new T.Spherical(), nextOrbit = new T.Spherical();
   const currentOffset = new T.Vector3(), nextOffset = new T.Vector3();
-  function importModel({ scene: model }) {
+  function importModel({ scene: model },variant=false) {
     if (disposed) {
       model.traverse(node => { if (node.isMesh) { node.geometry.dispose(); node.material.dispose(); } });
       return;
@@ -225,7 +271,7 @@ export function createScene(host, loaded, failed) {
       const [layer, id] = node.name.split('__');
       if (!Object.hasOwn(materials, layer)) continue;
       importedMaterials.add(node.material);
-      if (byPart.has(id)) {
+      if (!variant && byPart.has(id)) {
         const previous = byPart.get(id);
         previous.removeFromParent();
         previous.geometry.dispose();
@@ -240,44 +286,60 @@ export function createScene(host, loaded, failed) {
         cartilageGeometries.push(node.geometry);
         paintWear(node.geometry, currentGrade);
       } else {
-        addSurfaceDetail(node.geometry, layer);
+        addSurfaceDetail(node.geometry, layer, id);
         node.material.vertexColors = true;
       }
-      addPart(node, layer, id);
-      if (['ligaments', 'muscles', 'vessels'].includes(layer)) rigLigament(node);
+      if(layer==='cartilage') node.material.roughness=.36+.1*currentGrade;
+      if (['ligaments', 'muscles', 'vessels','tendons'].includes(layer)) rigLigament(node);
+      node.userData.layer=layer;
+      node.removeFromParent();
+      if(variant) {
+        variants.set(id,node);
+        if(id==='spurs') node.material.color.set(0xeac99b);
+        if(id==='effusion') node.material.side=T.DoubleSide;
+        if(['acl','pcl','medial_meniscus','lateral_meniscus'].includes(id)) node.material.color.set(id.length===3?0xb56c56:0x91b5b8);
+      } else {
+        originals.set(id,node);
+        addPart(node,layer,id);
+      }
     }
     for (const mat of importedMaterials) mat.dispose();
+    syncVariants();
     updateVisibility();
     bend(requestedAngle);
   }
   const loader = new GLTFLoader();
-  loader.load(`${import.meta.env.BASE_URL}models/knee-s192803.glb`, result => {
-    importModel(result);
-    if (!disposed) loaded();
-  }, undefined, () => { if (!disposed) failed(); });
-  loader.load(`${import.meta.env.BASE_URL}models/knee-atlas-tissue.glb`, importModel, undefined, () => {
-    if (!disposed) failed('Soft tissue model couldn’t load.');
-  });
+  Promise.all(['knee-s192803','knee-atlas-tissue','knee-variants'].map(async name=>{
+    const result=await loader.loadAsync(import.meta.env.BASE_URL+'models/'+name+'.glb?v=2');
+    importModel(result,name==='knee-variants');
+  })).then(()=>{if(!disposed) loaded()}).catch(error=>{console.error(error); if(!disposed) failed()});
 
   const resize = new ResizeObserver(() => {
     const { clientWidth, clientHeight } = host;
     if (!clientWidth || !clientHeight) return;
+    dirty = true;
     renderer.setSize(clientWidth, clientHeight, false);
     camera.aspect = clientWidth / clientHeight;
     camera.updateProjectionMatrix();
   });
   resize.observe(host);
   controls.addEventListener('start', () => { destination = null; });
-  function draw() {
+  controls.addEventListener('change', () => { dirty = true; });
+  let previous = performance.now();
+  function draw(now = performance.now()) {
+    const frames = Math.min(15, (now-previous)*.06);
+    previous = now;
+    const step = 1 - Math.pow(.89, frames);
     frame = requestAnimationFrame(draw);
     if (destination) {
+      dirty = true;
       currentOrbit.setFromVector3(currentOffset.copy(camera.position).sub(controls.target));
       nextOrbit.setFromVector3(nextOffset.copy(destination).sub(aim));
       const arc = T.MathUtils.euclideanModulo(nextOrbit.theta - currentOrbit.theta + Math.PI, Math.PI * 2) - Math.PI;
-      currentOrbit.theta += arc * .11;
-      currentOrbit.phi = T.MathUtils.lerp(currentOrbit.phi, nextOrbit.phi, .11);
-      currentOrbit.radius = T.MathUtils.lerp(currentOrbit.radius, nextOrbit.radius, .11);
-      controls.target.lerp(aim, .11);
+      currentOrbit.theta += arc * step;
+      currentOrbit.phi = T.MathUtils.lerp(currentOrbit.phi, nextOrbit.phi, step);
+      currentOrbit.radius = T.MathUtils.lerp(currentOrbit.radius, nextOrbit.radius, step);
+      controls.target.lerp(aim, step);
       camera.position.setFromSpherical(currentOrbit).add(controls.target);
       if (camera.position.distanceTo(destination) < .0003 && controls.target.distanceTo(aim) < .0003) {
         camera.position.copy(destination);
@@ -285,20 +347,35 @@ export function createScene(host, loaded, failed) {
         destination = null;
       }
     }
-    if (Math.abs(displayAngle - requestedAngle) > .08) {
-      displayAngle = T.MathUtils.lerp(displayAngle, requestedAngle, .23);
+    if (displayAngle !== requestedAngle) {
+      dirty = true;
+      displayAngle = T.MathUtils.lerp(displayAngle, requestedAngle, 1-Math.pow(.77,frames));
+      if(Math.abs(displayAngle-requestedAngle)<.08) displayAngle=requestedAngle;
       bend(displayAngle);
     }
     controls.update();
-    renderer.render(scene, camera);
+    if (dirty) { renderer.render(scene, camera); dirty = false; }
   }
   draw();
   return {
-    update(layers, partFlags, amounts, grade) {
+    inspect(key) {
+      const info=conditions[key] ?? {center:[-.022,-.009,0],above:true,distance:.17};
+      aim.set(...info.center);
+      const dir=info.above?[.12,1,.32]:info.back?[.23,.14,-1]:info.side?[-1,.25,.45]:[-.24,.15,1];
+      destination=new T.Vector3(...dir).setLength(info.distance).add(aim);
+    },
+    update(layers, partFlags, amounts, grade, changes, review) {
+      inspect=review;
+      if(active!==changes){
+        active=changes;
+        syncVariants();
+        bend(requestedAngle);
+      }
       displayedLayers = layers;
       displayedParts = partFlags;
       opacity = amounts;
       updateVisibility();
+      bend(requestedAngle);
       if (currentGrade !== grade) {
         currentGrade = grade;
         for (const geometry of cartilageGeometries) paintWear(geometry, grade);
@@ -314,7 +391,8 @@ export function createScene(host, loaded, failed) {
       if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
       cursor.set((x - box.left) / box.width * 2 - 1, 1 - (y - box.top) / box.height * 2);
       ray.setFromCamera(cursor, camera);
-      return ray.intersectObjects([...byPart.values()].filter(mesh => mesh.visible), false)[0]?.object.userData.part ?? null;
+      const hit=ray.intersectObjects([...byPart.values()].filter(mesh => mesh.visible && (!inspect || mesh.material.opacity>.15)), false)[0]?.object.userData.part ?? null;
+      return hit==='spurs'?'tibia':hit==='effusion'?null:hit;
     },
     focus(id) {
       const group = byPart.get(id) ?? groups[id];
@@ -332,6 +410,7 @@ export function createScene(host, loaded, failed) {
       resize.disconnect();
       controls.dispose();
       scene.traverse(node => { node.geometry?.dispose(); node.material?.dispose(); });
+      for(const mesh of [...originals.values(),...variants.values()]) if(!mesh.parent){mesh.geometry.dispose();mesh.material.dispose()}
       for (const m of Object.values(materials)) m.dispose();
       renderer.dispose();
       renderer.domElement.remove();

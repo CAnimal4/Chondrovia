@@ -1,25 +1,30 @@
-Chondrovia model: left knee specimen S192803
+Chondrovia • left knee • educational illustration
 
-Source: Subject-specific knee models, data, and results for specimen S192803.
+knee-s192803.glb
+Subject-specific knee models, data, and results for specimen S192803.
 https://doi.org/10.5281/zenodo.10521352
-License: CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/).
+CC0 1.0 Universal https://creativecommons.org/publicdomain/zero/1.0/
+Twelve registered surfaces from STLs.zip, Raw MRI Scan STLs, are cropped,
+simplified and transformed into 13 selectable meshes. The source combines
+the tibia and fibula. Their separation and closed cut ends are inferred.
+Cartilage displacement, material effects and flexion are illustrative.
 
-Files: twelve registered surface meshes from STLs.zip, Raw MRI Scan STLs.
-The tibia and fibula are supplied together. Chondrovia crops the shafts,
-reduces the triangle count, transforms the scan coordinates, and groups the
-surfaces in a GLB. The patellar tendon overlay, cartilage wear and flexion
-animation are original illustrations. Flexion uses an approximate hinge with
-translation, patellar tracking, and soft tissue deformation.
+knee-variants.glb
+Chondrovia adaptations of the above CC0 meshes include a displaced tibial
+shaft fracture, ACL and PCL discontinuities and radial meniscal cuts.
+The joint fluid and marginal bone spurs are original illustrative shapes.
+These changes do not describe the specimen or represent patient findings.
 
-Muscle and blood vessel surfaces: BodyParts3D, © Database Center for Life
-Science. BodyParts3D 4.3 mirror:
+knee-atlas-tissue.glb
+BodyParts3D, © Database Center for Life Science. BodyParts3D 4.3 mirror
 https://github.com/olivercase/body_parts_3d_api
-The adapted atlas surfaces are provided under CC BY-SA 2.1 Japan:
+The adapted atlas surfaces are provided under CC BY-SA 2.1 Japan
 https://creativecommons.org/licenses/by-sa/2.1/jp/
-They were cropped and fitted to S192803 at the knee. They come from a
-different reference body and are approximate overlays.
-The modeled tibial nerve, common fibular nerve, and quadriceps tendon
-are original illustrations.
+Thirteen muscle surfaces, the iliotibial tract, popliteal artery and vein
+are cropped, smoothed and fitted to S192803 from another reference body.
+The fit is approximate. Original mesh identifiers are in scripts/build-soft-tissue.py.
 
-The medial sural cutaneous nerve is also a modeled overlay, branching from
-the illustrated tibial nerve. Tendon taper and fiber shading are authored.
+Chondrovia models the patellar and quadriceps tendons, tibial nerve,
+common fibular nerve and medial sural cutaneous nerve procedurally.
+Motion uses an approximate hinge, translation and tissue deformation.
+These illustrations have not been validated for clinical decisions.
