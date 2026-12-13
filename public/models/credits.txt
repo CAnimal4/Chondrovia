@@ -28,3 +28,17 @@ Chondrovia models the patellar and quadriceps tendons, tibial nerve,
 common fibular nerve and medial sural cutaneous nerve procedurally.
 Motion uses an approximate hinge, translation and tissue deformation.
 These illustrations have not been validated for clinical decisions.
+
+Point editing and motion
+Selected injuries are synthetic, generated locally on a copy of a surface.
+Dimensions are model-space parameters and are not diagnostic measurements.
+The atlas extensor heads, hamstrings and iliotibial tract have additional
+landmark fitting. The small nerve and genicular vessel branches, fiber
+patterns and moving attachment paths are original illustrations.
+Motion approximates coupled rotation, translation and patellar tracking.
+Meniscus travel, ligament deformation and muscle bulging are heuristic.
+Background reading on movement (no data or figures reproduced)
+https://pmc.ncbi.nlm.nih.gov/articles/PMC9048742/
+https://pmc.ncbi.nlm.nih.gov/articles/PMC13228716/
+Anatomy reference for illustrated vessels
+https://www.ncbi.nlm.nih.gov/sites/books/NBK544319/

@@ -217,3 +217,17 @@ dialog .source-link { background: none; color: var(--accent); padding: 4px 0 }
  .review{top:8px;left:8px;gap:5px;font-size:11px}
  .workspace:has(.review) .inspector {top:116px; max-height:calc(100svh - 190px)}
 }
+.surface-pin {position:absolute;transform:translate(-50%,-50%);width:14px;height:14px;pointer-events:none;border-radius:50%;background:#304b80;border:3px solid white;box-shadow:0 0 0 1px #182e5277,0 0 0 6px #446bb62b}
+.site-label {font-size:10px;font-weight:500;margin-left:9px;color:#59719a}
+.nova-popup .quick-actions .site-button {background:#e4ebf7;border-radius:6px;padding:4px 6px;font-weight:650}
+.site-button::first-letter,.custom-row strong::first-letter {text-transform:uppercase}
+.custom-row {display:grid;grid-template-columns:1fr auto;align-items:center;font-size:11px;padding:9px 0;border-bottom:1px solid var(--line)}
+.custom-row label {grid-column:span 2;display:flex;align-items:center;gap:8px;color:var(--muted)}
+.custom-row input {flex:1;min-width:0}
+.custom-review {max-width:calc(100% - 24px)}
+.custom-review button:last-child {font-size:11px}
+.custom-review button {white-space:nowrap}
+@media(max-width:670px){
+  .custom-review {flex-wrap:wrap}
+  .custom-review strong {flex-basis:100%}
+}

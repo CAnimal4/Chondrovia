@@ -1,3 +1,5 @@
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { pickSite, editSurface } from './surgery.js';
 import { conditions } from './conditions.js';
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -17,7 +19,7 @@ const views = {
 
 function band(points, width, depth, mat, type = 'tendon') {
   const curve = new T.CatmullRomCurve3(points.map(p => new T.Vector3(...p)));
-  const steps = 64, sides = 20;
+  const steps = 96, sides = 36;
   const frames = curve.computeFrenetFrames(steps, false);
   if(type==='tendon') for(let i=0;i<=steps;i++){
     frames.normals[i].crossVectors(frames.tangents[i],new T.Vector3(0,0,1)).normalize();
@@ -28,10 +30,10 @@ function band(points, width, depth, mat, type = 'tendon') {
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const center = curve.getPointAt(t);
-    const taper = type === 'nerve' ? 1 - .48 * t : .65 + .36 * Math.sin(Math.PI * t) + .15 * Math.cos(Math.PI * t);
+    const taper = type === 'nerve' ? 1 - .48 * t : 1.04 - .27 * Math.sin(Math.PI * t) + .07 * Math.cos(Math.PI * t);
     for (let j = 0; j <= sides; j++) {
       const angle = j / sides * Math.PI * 2;
-      const grain = Math.cos(angle * 6 + t * .45);
+      const grain = Math.cos(angle * 12 + t * .7);
       const v = center.clone().addScaledVector(frames.normals[i], Math.cos(angle) * width * taper)
         .addScaledVector(frames.binormals[i], Math.sin(angle) * depth * taper * (1 + .045 * grain));
       vertices.push(v.x, v.y, v.z);
@@ -96,6 +98,47 @@ function paintWear(geometry, grade) {
   geometry.computeBoundingSphere();
 }
 
+// Sample fibers in bind space so surface detail follows the tissue through flexion.
+function finishSurface(node,layer){
+  if(node.geometry.attributes.bindPoint||layer==='fluid')return;
+  const geo=node.geometry;
+  geo.setAttribute('bindPoint',new T.BufferAttribute(geo.attributes.position.array.slice(),3));
+  const fibrous=['tendons','muscles','ligaments','nerves'].includes(layer);
+  const code=fibrous
+    ? 'float line = p.x*5.8+p.z*3.8+sin(p.y*.095+p.x*.11)*1.3; float detail = (sin(line)+.44*sin(line*1.91+p.z*.15))*.074;'
+    : layer==='menisci'
+    ? 'float detail = sin(length(vec2(abs(p.x)-23.,p.z+3.))*5.2)*.045;'
+    : layer==='bone'
+    ? 'float detail = (grain-.5)*.12+.032*sin(p.x*.7+p.z)*cos(p.y*.47+p.x);'
+    : 'float detail = (grain-.5)*.024;';
+  node.material.customProgramCacheKey=()=>layer;
+  node.material.onBeforeCompile=shader=>{
+    shader.vertexShader='attribute vec3 bindPoint; varying vec3 tissue;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n tissue=bindPoint;');
+    shader.fragmentShader='varying vec3 tissue;\n'+shader.fragmentShader.replace('#include <color_fragment>',
+      '#include <color_fragment>\n{ vec3 p=tissue*1000.; float grain=fract(sin(dot(floor(p*3.),vec3(17.41,59.23,26.78)))*3182.7);'+code+
+      'diffuseColor.rgb*=1.+detail*(1.-smoothstep(.48,1.65,length(fwidth(p)))); }');
+  };
+}
+
+const branches={
+  fibular_nerve:[
+    [[.055,-.055,-.006],[.048,-.063,-.004],[.041,-.083,-.005],[.035,-.124,.003]],
+    [[.028,.014,-.043],[.038,-.005,-.048],[.038,-.041,-.058],[.031,-.088,-.06]]
+  ],
+  popliteal_artery:[-1,1].map(side=>[[-.001,.026,-.041],[side*.023,.036,-.035],[side*.041,.033,-.021],[side*.048,.023,.001],[side*.042,.013,.018]]),
+  popliteal_vein:[-1,1].map(side=>[[.007,.023,-.044],[side*.022,.032,-.038],[side*.043,.03,-.024],[side*.05,.019,.001],[side*.044,.011,.016]])
+};
+function appendBranches(node,id){
+  if(!branches[id])return;
+  const radius=id==='fibular_nerve'?.001:.00135;
+  const pieces=[node.geometry,...branches[id].map(path=>band(path,radius,radius*.9,node.material,'nerve').geometry)];
+  for(const part of pieces)for(const key of Object.keys(part.attributes)){
+    if(!['position','color','normal'].includes(key))part.deleteAttribute(key);
+  }
+  node.geometry=mergeGeometries(pieces);
+  for(const part of pieces)part.dispose();
+}
+
 export function createScene(host, loaded, failed) {
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera(33, 1, .004, 4);
@@ -108,7 +151,7 @@ export function createScene(host, loaded, failed) {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = .085;
-  controls.minDistance = .13;
+  controls.minDistance = .065;
   controls.maxDistance = .9;
   const target = new T.Vector3(0, .002, .004);
   controls.target.copy(target);
@@ -125,17 +168,42 @@ export function createScene(host, loaded, failed) {
 
   const groups = Object.fromEntries([...Object.keys(layers),'fluid'].map(id => [id, new T.Group()]));
   scene.add(...Object.values(groups));
-  const ivory = material(0xd5c4aa, .47);
+  const ivory = material(0xdecab0, .54);
   const cartilageMaterial = material(0xffffff, .36);
   cartilageMaterial.vertexColors = true;
-  const meniscusMaterial = material(0x95a6a3, .56);
-  const ligamentMaterial = material(0xae887a, .61);
+  const meniscusMaterial = material(0xabbbb6, .36);
+  const ligamentMaterial = material(0xc7a18b, .52);
   const materials = { fluid: material(0x6baacb,.16), bone: ivory, cartilage: cartilageMaterial, menisci: meniscusMaterial, ligaments: ligamentMaterial, muscles: material(0x8c4146,.66), vessels: material(0x854051,.52), nerves: material(0xd0ac56,.57), tendons: material(0xc7b89b,.61) };
   const byPart = new Map();
   const originals=new Map(), variants=new Map();
+  const edited = new Map();
   let active={}, inspect=null;
+  function syncEdits(){
+    for(const [id,node] of edited){
+      if(node.userData.edit&&node.userData.edit===active.sites?.[id])continue;
+      node.removeFromParent();
+      node.geometry.dispose();
+      node.material.dispose();
+      edited.delete(id);
+      const original=originals.get(id);
+      addPart(original,original.userData.layer,id);
+    }
+    for(const [id,edit] of Object.entries(active.sites??{})){
+      const base=originals.get(id);
+      if(!base||edited.has(id))continue;
+      const node=new T.Mesh(editSurface(base,edit),base.material.clone());
+      node.material.side=T.DoubleSide;
+      node.userData.edit=edit;
+      if(base.userData.rest)rigLigament(node);
+      byPart.get(id)?.removeFromParent();
+      edited.set(id,node);
+      addPart(node,base.userData.layer,id);
+    }
+  }
   function syncVariants(){
+    syncEdits();
     for(const [key,info] of Object.entries(conditions)){
+      if(edited.has(info.part))continue;
       const id=info.part;
       const desired=active[key]?variants.get(id):originals.get(id);
       if(byPart.get(id)===desired) continue;
@@ -146,13 +214,17 @@ export function createScene(host, loaded, failed) {
   }
   const ray = new T.Raycaster();
   const cursor = new T.Vector2();
-  const lowerPivot = new T.Vector3(0, .004, -.010);
+  const lowerPivot = new T.Vector3(0, .012, -.005);
+  const twist=new T.Quaternion(), vertical=new T.Vector3(0,1,0);
+  const patellarPivot=new T.Vector3(-.003,.022,.010);
+  const track=new T.Quaternion(), shift=new T.Vector3(), offset=new T.Vector3();
   const rotation = new T.Quaternion();
   const near = new T.Vector3(), far = new T.Vector3(), deformed = new T.Vector3();
   const axis = new T.Vector3(1, 0, 0);
   let displayAngle = -1, requestedAngle = 0;
   let displayedLayers = {}, displayedParts = {}, opacity = {};
   function addPart(node, layer, id) {
+    finishSurface(node,layer);
     node.userData.layer = layer;
     node.userData.part = id;
     groups[layer].add(node);
@@ -187,18 +259,28 @@ export function createScene(host, loaded, failed) {
   }
   function bend(degrees) {
     const angle = T.MathUtils.degToRad(degrees);
-    rotation.setFromAxisAngle(axis, angle);
-    const slide = Math.sin(angle) * .004;
+    const flex=T.MathUtils.smoothstep(degrees,0,110);
+    const unlock=T.MathUtils.smoothstep(degrees,0,35);
+    rotation.setFromAxisAngle(axis,angle).multiply(twist.setFromAxisAngle(vertical,-.085*unlock-.042*flex));
+    offset.copy(lowerPivot).sub(near.copy(lowerPivot).applyQuaternion(rotation));
+    offset.z += .0035*flex;
+    offset.y -= .002*Math.sin(angle);
+    track.setFromAxisAngle(axis,angle*.54).multiply(twist.setFromAxisAngle(vertical,-.055*unlock));
+    shift.copy(patellarPivot).sub(near.copy(patellarPivot).applyQuaternion(track));
+    shift.x+=.0025*flex;
+    shift.z+=.0035*Math.sin(angle);
     for (const [id, mesh] of byPart) {
       const moving = ['tibia','fibula','spurs','soleus'].includes(id) || id.endsWith('_tibial_cartilage') || id.endsWith('_meniscus');
       if (moving) {
         mesh.quaternion.copy(rotation);
-        mesh.position.copy(lowerPivot).sub(near.copy(lowerPivot).applyQuaternion(rotation));
-        mesh.position.z -= slide;
+        mesh.position.copy(offset);
+        if(id.endsWith('_meniscus')){
+          const travel=(id==='lateral_meniscus'?.0055:.003)*flex;
+          mesh.position.add(near.set(0,0,-travel).applyQuaternion(rotation));
+        }
       } else if (id === 'patella') {
-        mesh.rotation.x = angle * .26;
-        mesh.position.y = -Math.sin(angle) * .008;
-        mesh.position.z = -Math.sin(angle) * .008;
+        mesh.quaternion.copy(track);
+        mesh.position.copy(shift);
       } else if (mesh.userData.rest) {
         if (!mesh.visible) continue;
         const position = mesh.geometry.attributes.position;
@@ -206,24 +288,55 @@ export function createScene(host, loaded, failed) {
         const min = mesh.userData.minY, max = mesh.userData.maxY;
         for (let i = 0; i < position.count; i++) {
           near.fromArray(rest, i * 3);
+          const layer=mesh.userData.layer;
           let weight = 1 - T.MathUtils.smoothstep(near.y, min, max);
-          if ((id==='quadriceps_tendon'||id==='rectus_femoris'||id.startsWith('vastus_'))) {
-            near.y -= weight * Math.sin(angle) * .009;
-            near.z -= weight * Math.sin(angle) * .008;
-            weight = 0;
+          if(layer==='nerves'||layer==='vessels'){
+            weight=1-T.MathUtils.smoothstep(near.y,-.076,.052);
+            if(layer==='vessels'&&Math.abs(near.x)>.017&&near.y>0)
+              weight*=1-T.MathUtils.smoothstep(Math.abs(near.x),.017,.032);
           }
-          far.copy(near).sub(lowerPivot).applyQuaternion(rotation).add(lowerPivot);
-          far.z -= slide;
-          if (id === 'patellar_ligament') {
-            near.applyAxisAngle(axis, angle * .26);
-            near.y -= Math.sin(angle) * .008;
-            near.z -= Math.sin(angle) * .008;
+          if(layer==='muscles'||id==='iliotibial_tract')weight=1-T.MathUtils.smoothstep(near.y,-.037,.028);
+          far.copy(near).applyQuaternion(rotation).add(offset);
+          if(id==='quadriceps_tendon'||id==='rectus_femoris'||id.startsWith('vastus_')){
+            weight=1-T.MathUtils.smoothstep(near.y,.041,.117);
+            far.copy(near).applyQuaternion(track).add(shift);
+            far.z+=Math.sin(weight*Math.PI)*.007*flex;
+            if(id==='quadriceps_tendon'){
+              weight=T.MathUtils.clamp((.128-near.y)/.095,0,1);
+              const front=near.z-(.039+.015*weight);
+              far.set(near.x,.033,.054+front).applyQuaternion(track).add(shift);
+              near.set(near.x,.128,.039+front);
+            }
           }
-          deformed.copy(near).lerp(far, weight);
+          if(id==='patellar_ligament'){
+            // Track the two insertions separately and interpolate along the tendon.
+            weight=T.MathUtils.clamp((-.002-near.y)/.048,0,1);
+            const dz=.053-.024*weight;
+            far.set(near.x+.008-.01*weight,-.05,.029+near.z-dz).applyQuaternion(rotation).add(offset);
+            near.set(near.x-.01*weight,-.002,.053+near.z-dz).applyQuaternion(track).add(shift);
+          }
+          deformed.copy(near).lerp(far,weight);
+          const belly=4*weight*(1-weight);
+          if(layer==='nerves'||layer==='vessels'||id.includes('gastrocnemius')){
+            // Keep structures behind the joint as the two segments approach.
+            deformed.z-=belly*.019*flex;
+            deformed.y+=belly*.008*flex;
+          }
+          if(layer==='muscles'){
+            const bulge=.075*belly*flex;
+            deformed.x+=(near.x-mesh.userData.midX)*bulge;
+            deformed.z+=(near.z-mesh.userData.midZ)*bulge;
+          }
+          if(layer==='ligaments'){
+            const tension=id==='pcl'?flex:1-flex;
+            deformed.z+=(id==='mcl'||id==='lcl'?.002:-.001)*belly*(1-tension);
+          }
+          if(id==='acl'||id==='pcl')deformed.x+=(id==='acl'?1:-1)*belly*.0014*flex;
           position.setXYZ(i, deformed.x, deformed.y, deformed.z);
         }
         position.needsUpdate = true;
         mesh.geometry.computeVertexNormals();
+        mesh.geometry.computeBoundingBox();
         mesh.geometry.computeBoundingSphere();
       }
     }
@@ -232,6 +345,8 @@ export function createScene(host, loaded, failed) {
     const g = node.geometry;
     g.computeBoundingBox();
     node.userData.rest = g.attributes.position.array.slice();
+    node.userData.midX=(g.boundingBox.min.x+g.boundingBox.max.x)/2;
+    node.userData.midZ=(g.boundingBox.min.z+g.boundingBox.max.z)/2;
     node.userData.minY = g.boundingBox.min.y;
     node.userData.maxY = g.boundingBox.max.y;
   }
@@ -239,16 +354,19 @@ export function createScene(host, loaded, failed) {
   let currentGrade = 0;
 
   // The patellar tendon is an illustrative overlay, separate from the MRI surfaces.
-  const tendon = band([[-.001,-.003,.052],[.001,-.012,.049],[.004,-.024,.042],[.007,-.039,.035],[.009,-.052,.029]], .009,.0028,materials.tendons.clone());
+  const tendon = band([[-.002,-.002,.053],[0,-.012,.049],[.003,-.024,.042],[.006,-.039,.035],[.008,-.05,.029]], .009,.0028,materials.tendons.clone());
+  originals.set('patellar_ligament',tendon);
   addPart(tendon, 'tendons', 'patellar_ligament');
   rigLigament(tendon);
   for (const [id, layer, points, width, depth] of [
     ['quadriceps_tendon','tendons', [[-.007,.128,.039],[-.006,.076,.043],[-.004,.053,.052],[-.002,.041,.055],[0,.033,.054]],.014,.0037],
     ['tibial_nerve','nerves', [[.005,.104,-.041],[.009,.041,-.044],[.004,-.006,-.049],[-.004,-.047,-.044],[-.012,-.105,-.030]],.0025,.002],
-    ['medial_sural_nerve','nerves', [[.004,-.016,-.047],[-.006,-.032,-.057],[-.013,-.059,-.061],[-.018,-.102,-.054]],.00095,.0008],
-    ['fibular_nerve','nerves', [[.008,.045,-.044],[.027,.015,-.043],[.046,-.018,-.035],[.053,-.042,-.022],[.048,-.070,.001],[.043,-.101,.018]],.0019,.0015]
+    ['medial_sural_nerve','nerves', [[.002,-.016,-.048],[-.006,-.032,-.057],[-.013,-.059,-.061],[-.018,-.102,-.054]],.00095,.0008],
+    ['fibular_nerve','nerves', [[.009,.041,-.044],[.027,.015,-.043],[.046,-.018,-.035],[.056,-.035,-.026],[.059,-.047,-.014],[.053,-.059,-.002],[.043,-.101,.018]],.0019,.0015]
   ]) {
     const mesh = band(points, width, depth, materials[layer].clone(), layer === 'nerves' ? 'nerve' : 'tendon');
+    appendBranches(mesh,id);
+    originals.set(id,mesh);
     addPart(mesh, layer, id);
     rigLigament(mesh);
   }
@@ -289,6 +407,7 @@ export function createScene(host, loaded, failed) {
         addSurfaceDetail(node.geometry, layer, id);
         node.material.vertexColors = true;
       }
+      appendBranches(node,id);
       if(layer==='cartilage') node.material.roughness=.36+.1*currentGrade;
       if (['ligaments', 'muscles', 'vessels','tendons'].includes(layer)) rigLigament(node);
       node.userData.layer=layer;
@@ -310,7 +429,7 @@ export function createScene(host, loaded, failed) {
   }
   const loader = new GLTFLoader();
   Promise.all(['knee-s192803','knee-atlas-tissue','knee-variants'].map(async name=>{
-    const result=await loader.loadAsync(import.meta.env.BASE_URL+'models/'+name+'.glb?v=2');
+    const result=await loader.loadAsync(import.meta.env.BASE_URL+'models/'+name+'.glb?v=3');
     importModel(result,name==='knee-variants');
   })).then(()=>{if(!disposed) loaded()}).catch(error=>{console.error(error); if(!disposed) failed()});
 
@@ -325,6 +444,25 @@ export function createScene(host, loaded, failed) {
   resize.observe(host);
   controls.addEventListener('start', () => { destination = null; });
   controls.addEventListener('change', () => { dirty = true; });
+  const pin=document.createElement('div');
+  pin.className='surface-pin';
+  pin.hidden=true;
+  host.appendChild(pin);
+  let selected=null;
+  function locatePin(){
+    const node=byPart.get(selected?.id);
+    pin.hidden=true;
+    if(!node?.visible||selected.meshId!==node.geometry.uuid)return;
+    const v=new T.Vector3();
+    const positions=node.geometry.attributes.position;
+    if(selected.indices.some(i=>i>=positions.count))return;
+    selected.indices.forEach((i,k)=>v.addScaledVector(near.fromBufferAttribute(positions,i),selected.weights[k]));
+    node.localToWorld(v).project(camera);
+    if(Math.abs(v.x)>1||Math.abs(v.y)>1||Math.abs(v.z)>1)return;
+    pin.hidden=false;
+    pin.style.left=(v.x+1)*50+'%';
+    pin.style.top=(1-v.y)*50+'%';
+  }
   let previous = performance.now();
   function draw(now = performance.now()) {
     const frames = Math.min(15, (now-previous)*.06);
@@ -354,7 +492,7 @@ export function createScene(host, loaded, failed) {
       bend(displayAngle);
     }
     controls.update();
-    if (dirty) { renderer.render(scene, camera); dirty = false; }
+    if (dirty) { renderer.render(scene, camera); locatePin(); dirty = false; }
   }
   draw();
   return {
@@ -366,33 +504,55 @@ export function createScene(host, loaded, failed) {
     },
     update(layers, partFlags, amounts, grade, changes, review) {
       inspect=review;
+      if(currentGrade!==grade){
+        currentGrade=grade;
+        for(const geometry of cartilageGeometries)paintWear(geometry,grade);
+        for(const id of Object.keys(structures.cartilage)){
+          const original=originals.get(id);
+          if(original)original.material.roughness=.36+.1*grade;
+          if(edited.has(id))edited.get(id).userData.edit=null;
+        }
+        active=null;
+      }
       if(active!==changes){
         active=changes;
         syncVariants();
-        bend(requestedAngle);
       }
       displayedLayers = layers;
       displayedParts = partFlags;
       opacity = amounts;
       updateVisibility();
       bend(requestedAngle);
-      if (currentGrade !== grade) {
-        currentGrade = grade;
-        for (const geometry of cartilageGeometries) paintWear(geometry, grade);
-        for (const id of Object.keys(structures.cartilage)) {
-          const mesh = byPart.get(id);
-          if (mesh) mesh.material.roughness = .36 + .10 * grade;
-        }
-      }
     },
     pose(degrees) { requestedAngle = degrees; },
+    mark(site){ selected=site;dirty=true; },
     partAt(x, y) {
       const box = renderer.domElement.getBoundingClientRect();
       if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
       cursor.set((x - box.left) / box.width * 2 - 1, 1 - (y - box.top) / box.height * 2);
       ray.setFromCamera(cursor, camera);
-      const hit=ray.intersectObjects([...byPart.values()].filter(mesh => mesh.visible && (!inspect || mesh.material.opacity>.15)), false)[0]?.object.userData.part ?? null;
-      return hit==='spurs'?'tibia':hit==='effusion'?null:hit;
+      const hits=ray.intersectObjects([...byPart.values()].filter(m=>m.visible&&m.material.opacity>.15&&originals.has(m.userData.part)),false);
+      const hit=hits.find(h=>h.object.material.opacity>.5)??hits[0];
+      if(!hit)return null;
+      const site=pickSite(hit);
+      return site&&{...site,meshId:hit.object.geometry.uuid};
+    },
+    inspectPoint(edit){
+      const node=byPart.get(edit.site.id);
+      if(!node?.visible)return;
+      const g=node.geometry;
+      const base=g.userData.source??node.userData.rest??g.userData.healthy??g.attributes.position.array;
+      const point=new T.Vector3(...edit.site.point);
+      let distance=Infinity, index=0;
+      for(let i=0;i<base.length;i+=3){
+        const d=near.fromArray(base,i).distanceToSquared(point);
+        if(d<distance){distance=d;index=i/3}
+      }
+      const direction=camera.position.clone().sub(controls.target).normalize();
+      aim.fromBufferAttribute(g.attributes.position,index);
+      node.localToWorld(aim);
+      const radius=edit.kind==='fracture'?.18:Math.max(.08,edit.size*.009);
+      destination=direction.multiplyScalar(radius).add(aim);
     },
     focus(id) {
       const group = byPart.get(id) ?? groups[id];
@@ -412,6 +572,7 @@ export function createScene(host, loaded, failed) {
       scene.traverse(node => { node.geometry?.dispose(); node.material?.dispose(); });
       for(const mesh of [...originals.values(),...variants.values()]) if(!mesh.parent){mesh.geometry.dispose();mesh.material.dispose()}
       for (const m of Object.values(materials)) m.dispose();
+      pin.remove();
       renderer.dispose();
       renderer.domElement.remove();
     }

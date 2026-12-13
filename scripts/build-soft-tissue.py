@@ -45,6 +45,31 @@ def main():
             if layer=='vessels' and name.endswith('vein'):
                 anterior -= 4
         mesh.vertices = np.column_stack(((x-74)*1.09, z-380, anterior)) * .001
+        # The source includes extensor tissue below the kneecap. Use the
+        # independent patellar tendon there and converge the heads above it.
+        v = np.array(mesh.vertices)*1000
+        if name.startswith('vastus') or name=='rectus_femoris':
+            y0 = v[:,1].min()
+            blend = np.clip((91-v[:,1])/(91-y0),0,1)
+            v[:,1] += blend*(32-y0)
+            aim = {'vastus_medialis':-18, 'vastus_lateralis':16,
+                   'vastus_intermedius':0, 'rectus_femoris':-3}[name]
+            v[:,0] = v[:,0]*(1-.72*blend) + aim*blend - 12*(1-blend)
+            depth = {'vastus_medialis':52, 'vastus_lateralis':50,
+                     'vastus_intermedius':45, 'rectus_femoris':57}[name]
+            v[:,2] = v[:,2]*(1-.82*blend) + depth*.82*blend
+        elif name=='iliotibial_tract':
+            v[:,0] -= 19*np.clip((v[:,1]-18)/116,0,1)
+            v[:,1] += 27*np.clip((-v[:,1]-10)/55,0,1)
+        elif name=='semimembranosus':
+            w=np.clip((-v[:,1]-8)/52,0,1)
+            v[:,2]-=36*w
+            v[:,0]-=12*w
+            v[:,1]+=24*w
+        elif name=='semitendinosus':
+            w=np.clip((-v[:,1]-15)/65,0,1)
+            v[:,2]+=19*w
+        mesh.vertices=v*.001
         mesh.merge_vertices()
         mesh.fix_normals()
         scene.add_geometry(mesh, node_name=f'{layer}__{name}', geom_name=name)

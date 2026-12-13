@@ -1,3 +1,4 @@
+import { pointCommand, title, types } from './injury.js';
 import { conditions, conditionAction, safeBatch } from './conditions.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -16,6 +17,7 @@ const colors = { bone: '#bd9e78', cartilage: '#4b9189', menisci: '#84a69e', liga
 const grades = ['Smooth surface', 'Early surface changes', 'Patchy surface wear', 'More extensive wear', 'Severe surface loss'];
 
 function App() {
+  const [site,setSite]=useState(null);
   const [changes,setChanges]=useState({});
   const [review,setReview]=useState(null);
   const [baseline,setBaseline]=useState(false);
@@ -63,6 +65,7 @@ function App() {
   }, []);
 
   useEffect(() => { scene.current?.update(visible, partFlags, opacity, baseline ? 0 : grade, baseline ? {} : changes, review); }, [visible, partFlags, opacity, grade, changes, review, baseline]);
+  useEffect(()=>{scene.current?.mark(popup?site:null)},[site,popup]);
   useEffect(() => { scene.current?.pose(degrees); }, [degrees]);
   useEffect(() => {
     if (!playing) return;
@@ -83,10 +86,13 @@ function App() {
       event.preventDefault();
       const x = event.clientX || window.innerWidth / 2;
       const y = event.clientY || window.innerHeight / 2;
-      const part = event.target.closest?.('[data-nova-part]')?.dataset.novaPart ?? (host.current?.contains(event.target) ? scene.current?.partAt(x, y) : null);
+      const picked=host.current?.contains(event.target)?scene.current?.partAt(x,y):null;
+      const part=event.target.closest?.('[data-nova-part]')?.dataset.novaPart??picked?.id;
+      setSite(picked?.point?picked:null);
+      if(picked)setPlaying(false);
       setContextPart(part ?? null);
       setMessage('');
-      setPopup({ left: x + 8, top: y + 8, anchorX: x, anchorY: y, dragged: false });
+      setPopup({ left: x + 12, top: Math.max(8,Math.min(y + 12,innerHeight-310)), anchorX: x, anchorY: y, dragged: false });
     }
     function closeOnEscape(event) { if (event.key === 'Escape') setPopup(null); }
     function closeOutside(event) { if (!event.target.closest?.('.nova-popup')) setPopup(null); }
@@ -158,6 +164,12 @@ function App() {
     scene.current?.inspect(id);
   }
 
+  function inspectPoint(edit) {
+    setPlaying(false);
+    if(matchMedia('(max-width: 670px)').matches)setPanel(false);
+    scene.current?.inspectPoint(edit);
+  }
+
   function chooseView(view) {
     setReview(null);
     setBaseline(false);
@@ -189,9 +201,32 @@ function App() {
     let feedback = '';
     if (layer) lastTarget.current = layer;
     setBaseline(false);
-    if (action === 'condition') {
+    if(action==='site'){
+      const {id,edit}=command;
+      setChanges(old=>{
+        const sites={...old.sites};
+        const next={...old,sites};
+        if(edit){
+          sites[id]=edit;
+          for(const [key,item] of Object.entries(conditions))if(item.part===id)delete next[key];
+        }else delete sites[id];
+        return next;
+      });
+      setReview(null);
+      setPlaying(false);
+      lastTarget.current=id;
+      if(!edit)return 'Removed the custom edit on '+targets[id]+'.';
+      setPartFlags(old=>({...old,[id]:true}));
+      changeOpacity(id,100);
+      const detail=edit.kind==='fracture'?' · '+edit.size+' mm gap':edit.kind==='defect'?' · '+edit.size+' mm across':' · size '+edit.size+' mm';
+      return targets[id]+' · '+title(edit)+detail+'. Applied at the selected point.';
+    } else if (action === 'condition') {
       const item=conditions[command.id];
-      setChanges(old=>({...old,[command.id]:command.enabled}));
+      setChanges(old=>{
+        const sites={...old.sites};
+        if(command.enabled)delete sites[item.part];
+        return {...old,sites,[command.id]:command.enabled};
+      });
       if(command.enabled){
         if(command.id==='effusion') setPartFlags(old=>({...old,effusion:true}));
         if(Object.hasOwn(targets,item.part)){
@@ -234,7 +269,7 @@ function App() {
       if(command.grade) examine('wear'); else if(review==='wear') chooseView(angle);
       feedback = 'Set the illustrative cartilage wear to grade ' + command.grade + '.';
     } else if (action === 'reset') {
-      setChanges({}); lastTarget.current=null;
+      setChanges({}); setSite(null); lastTarget.current=null;
       setGrade(0);
       setVisible(initialLayers);
       setPartFlags(initialParts);
@@ -309,7 +344,8 @@ function App() {
     setPrompt('');
     addChatMessage('user', value);
     const context = selected ?? lastTarget.current;
-    const quick = localAction(value, context, { degrees, grade, angle, visible, partFlags });
+    const selectedSite=selected&&site?.id===selected?site:(!selected&&/fragment|make it (?:a )?spiral|make (?:it|the tear) (?:larger|smaller)|gap/i.test(value)?changes.sites?.[context]?.site:null);
+    const quick = pointCommand(value,selectedSite,changes.sites?.[context]) ?? localAction(value, context, { degrees, grade, angle, visible, partFlags });
     if (quick) {
       if (!Array.isArray(quick) && quick.action === 'answer') addChatMessage('assistant', quick.answer);
       else {
@@ -324,7 +360,7 @@ function App() {
     try {
       const response = await fetch(apiUrl, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: value, selected: context, conditions: changes, degrees, grade, angle,
+        body: JSON.stringify({ prompt: value, selected: context, conditions: {...changes,sites:undefined}, degrees, grade, angle,
           history: chat.slice(-6).map(({ role, text }) => ({ role, text: text.slice(0, 140) })) }),
         signal: AbortSignal.timeout(18000)
       });
@@ -358,6 +394,12 @@ function App() {
         <div className="canvas" ref={host}></div>
         {loading && <div role="status" className="loading">{loading}</div>}
         {!loading && !(changes.effusion && partFlags.effusion!==false && !baseline) && !names.some(id => Object.keys(structures[id]).some(part=>partFlags[part]??visible[id])) && <div className="loading">All layers are hidden.</div>}
+        {!review && Object.keys(changes.sites??{}).length>0 && <div className="review custom-review">
+          <strong>{Object.keys(changes.sites).length===1?targets[Object.keys(changes.sites)[0]]+' · '+title(Object.values(changes.sites)[0]):Object.keys(changes.sites).length+' custom edits'}</strong>
+          {Object.values(changes.sites).length===1&&<button onClick={()=>inspectPoint(Object.values(changes.sites)[0])}>Inspect</button>}
+          <button aria-pressed={baseline} onClick={()=>setBaseline(v=>!v)}>{baseline?'Show changes':'View healthy'}</button>
+          <button onClick={()=>apply({action:'undo'})}>Undo</button>
+        </div>}
         {review && <div className="review">
           <strong>{conditions[review]?.label ?? 'Medial wear · '+grade}</strong>
           <button aria-pressed={baseline} onClick={()=>setBaseline(v=>!v)}>{baseline?'Show changes':'View healthy'}</button>
@@ -409,6 +451,13 @@ function App() {
         </section>
         <section hidden={inspectorTab!=='conditions'} className="conditions">
           <div className="section-head"><h2>Illustrations</h2><button className="text-button" onClick={()=>applyBatch([{action:'clear_conditions'}])}>Clear all</button></div>
+          {Object.entries(changes.sites??{}).map(([id,edit])=><div key={id} className="custom-row">
+            <button className="text-button" onClick={()=>inspectPoint(edit)}>{targets[id]} · {title(edit)}</button>
+            <button className="text-button" onClick={()=>applyBatch([{action:'site',id,edit:null}])}>Remove</button>
+            <label>{edit.kind==='fracture'?'Gap':edit.kind==='defect'?'Diameter':'Size'} · {edit.size} mm
+            <input aria-label={targets[id]+' edit size'} type="range" step=".5" min=".5" max={edit.kind==='fracture'?10:edit.kind==='defect'?20:8} value={edit.size}
+              onChange={e=>applyBatch([{action:'site',id,edit:{...edit,size:Number(e.target.value)}}])}/></label>
+          </div>)}
           {Object.entries(conditions).map(([key,item])=><div className="condition" key={key}>
             <button disabled={!!loading} onClick={()=>applyBatch([conditionAction(key)])}>{item.label}</button>
             <input type="checkbox" aria-label={item.label} checked={!!changes[key]} disabled={!!loading} onChange={e=>applyBatch([conditionAction(key,e.target.checked)])}/>
@@ -441,10 +490,11 @@ function App() {
     </main>
     {popup && <section ref={popupElement} className="nova nova-popup" role="dialog" aria-label="Nova contextual commands" style={{ left: popup.left, top: popup.top }}>
       <div className="popup-heading" onPointerDown={startPopupDrag} onPointerMove={movePopup} onPointerUp={endPopupDrag} onPointerCancel={endPopupDrag}>
-        <h2>{contextPart ? targets[contextPart] : 'Nova'}</h2>
+        <h2>{contextPart ? targets[contextPart] : 'Nova'}{site && <span className="site-label">Point selected</span>}</h2>
         <button type="button" onClick={() => setPopup(null)} aria-label="Close Nova">×</button>
       </div>
       {contextPart && <div className="quick-actions">
+        {site&&<button className="site-button" onClick={()=>runQuickAction(pointCommand('injure here',site,changes.sites?.[site.id]))}>{types[site.layer]} here</button>}
         <button onClick={() => runQuickAction({action:'hide', layer:contextPart})}>Hide</button>
         <button onClick={() => runQuickAction({action:'opacity',layer:contextPart,percent:selectedOpacity === 100 ? 25 : 100})}>{selectedOpacity === 100 ? 'Fade' : 'Restore opacity'}</button>
         <button onClick={() => runQuickAction({action:'focus',layer:contextPart})}>Focus</button>
@@ -465,6 +515,7 @@ function App() {
           <dt>Explore</dt><dd>Drag to turn the knee. Scroll or pinch to zoom. Choose 3D, Front, Side, or Back for a preset view.</dd>
           <dt>Layers</dt><dd>Use a switch to show or hide an anatomy group. Open its arrow to control individual structures; hiding outer layers helps reveal deeper ones.</dd>
           <dt>Conditions</dt><dd>Select an illustration to inspect it. View healthy temporarily removes all changes. Close the close-up with × and use Clear all to restore the surfaces.</dd>
+          <dt>Custom edits</dt><dd>Double-click a surface and choose an edit at the marker. Adjust its size in Conditions. A new edit replaces the previous one on that structure.</dd>
           <dt>Wear</dt><dd>Choose grade 0–4 to preview an illustrative cartilage surface change.</dd>
           <dt>Flexion</dt><dd>Move the joint angle slider or press Play to preview the knee bending.</dd>
         </dl>
@@ -497,6 +548,7 @@ function NovaInfo({ usage, onClose }) {
       <div><span>Basic</span><p>“Hide the ACL” · “What does the meniscus do?”</p></div>
       <div><span>Explore</span><p>“Make the cartilage translucent” · “Show only the tibial nerve and popliteal artery”</p></div>
       <div><span>Conditions</span><p>“Show a shin fracture” · “Add a lateral meniscus tear” · “Clear all injuries”</p></div>
+      <div><span>At a point</span><p>Double-click a bone and ask “fracture it here”, then “make it spiral” or “separate the fragments by 3 mm”. Try “partially tear it here” on a tendon or “add a small defect here” on cartilage.</p></div>
       <div><span>Advanced</span><p>“Set wear to grade 2, focus the medial meniscus, then bend to 45°” · “Compare ACL and PCL at 30°” · Select the ACL and ask, “What does it do, and how does it help stabilize the knee?”</p></div>
     </div>
     <p className="nova-info-credits">{usage ? `${usage.limit} hosted AI requests per day across everyone; resets daily. ` : 'Hosted AI allowance is currently unavailable. ' }Common commands and quick anatomy answers work offline without using this allowance. Anatomy and model sources are in <a href={`${appBase}models/credits.txt`} target="_blank" rel="noreferrer">model credits</a>.</p>
